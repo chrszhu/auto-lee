@@ -66,7 +66,7 @@ async function run() {
       console.log(`\n✓ ${champ}`);
       console.log(`   runes: ${nm(display.keystone)} | ${nm(display.primaryStyle)} + ${nm(display.secondaryStyle)}`);
       console.log(`   spells: ${spells.map((s) => s.name).join(', ')} (ids ${selection.spell1Id}/${selection.spell2Id})`);
-      console.log(`   build : start=${idisp.starting.map(nm).join('/')} boots=${idisp.boots.map(nm).join('/')} core=${idisp.core.map(nm).join(' > ')}`);
+      console.log(`   build : start=${idisp.starting.map(nm).join('/')} consider=${idisp.consider.map(nm).join('/')} core=${idisp.core.map(nm).join(' > ')}`);
       console.log(`   blocks: ${itemSet.blocks.map((b) => `${b.type}(${b.items.length})`).join(', ')}`);
     } catch (e) {
       failures++;
@@ -100,18 +100,29 @@ async function run() {
     console.error(`\n✗ role override: ${e.message}`);
   }
 
-  // Build paths: each path is a coherent build; Tear only shows on paths that buy it.
+  // Build paths: one item set per path; Tear only on paths that finish a Tear item.
   try {
+    const TEAR_ITEMS = new Set(['3003', '3004', '3119', '3040', '3042', '3121']);
     const def = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE');
     const paths = def.display.paths;
     assert(paths.length >= 2, `expected multiple Veigar paths, got ${paths.length}`);
+    assert(def.itemSets.length === paths.length, 'one in-game item set per build');
+    assert(def.itemSets.map((s) => s.title).join() === paths.map((p) => p.name).join(), 'item sets are named after the builds');
+    assert(new Set(def.itemSets.map((s) => s.uid)).size === paths.length, 'item set uids are unique');
     for (const p of paths) {
-      const { itemSet, display } = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE', p.id);
+      const { itemSet, itemSets, display } = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE', p.id);
       assert(display.selectedPathId === p.id, `path ${p.id} should be selected`);
+      assert(itemSets[0].title === p.name, `selected build ${p.name} should be the first item set`);
       const core = itemSet.blocks.find((b) => b.type.startsWith('Core'));
       assert(core && core.type.includes(p.name), `core block should be ${p.name}`);
-      const hasTear = core.items.some((it) => it.id === '3070');
-      assert(hasTear === display.early.some((e) => e.name === 'Tear of the Goddess'), `Tear in ${p.name} must match that path's early items`);
+      const consider = itemSet.blocks.find((b) => b.type.startsWith('Consideration'));
+      assert(consider, `${p.name} should have a consideration row`);
+      const tearBuild = core.items.some((it) => TEAR_ITEMS.has(it.id));
+      assert(tearBuild === consider.items.some((it) => it.id === '3070'), `Tear in ${p.name} only when the build finishes a Tear item`);
+      assert(consider.items.some((it) => ['3340', '3363', '3364'].includes(it.id)), `${p.name} consideration row should include a trinket`);
+      const situational = itemSet.blocks.find((b) => b.type === 'Situational');
+      const shown = new Set(itemSet.blocks.filter((b) => b !== situational).flatMap((b) => b.items.map((i) => i.id)));
+      assert(!situational || situational.items.every((it) => !shown.has(it.id)), `${p.name} situational should not repeat items`);
       const start = itemSet.blocks.find((b) => b.type === 'Starting');
       const pot = start && start.items.find((it) => it.id === '2003');
       assert(pot && pot.count >= 1, `${p.name} starting block should include Health Potion(s)`);

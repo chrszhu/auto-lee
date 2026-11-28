@@ -99,22 +99,24 @@ async function run() {
       pages: [],
       itemSets: [
         { title: 'My Custom AP', blocks: [] },
-        { title: '[Zhu] Lux', blocks: [{ type: 'old', items: [] }] },
+        { title: '[Zhu] Lux', associatedChampions: [99], blocks: [{ type: 'old', items: [] }] },
+        { title: 'Luden build', uid: 'zhulol-99-old', associatedChampions: [99], blocks: [] },
       ],
     });
-    const { itemSet } = await importer.buildItemSet('Lux', 99, '');
-    await importer.applyItemSet(lcu, 777, itemSet);
+    const { itemSets } = await importer.buildItemSet('Lux', 99, '');
+    await importer.applyItemSet(lcu, 777, itemSets);
 
     const put = lcu.calls.find((c) => c[0] === 'PUT' && c[1].startsWith('/lol-item-sets/'));
     assert(put, 'an item set PUT was made');
     assert(put[1] === '/lol-item-sets/v1/item-sets/777/sets', 'PUT targets the right summoner id');
     const titles = put[2].itemSets.map((s) => s.title);
     assert(titles.includes('My Custom AP'), "user's own item set was kept");
-    assert(titles.filter((t) => t === '[Zhu] Lux').length === 1, 'our old set was replaced, not duplicated');
-    const ours = put[2].itemSets.find((s) => s.title === '[Zhu] Lux');
-    assert(ours.blocks.some((b) => b.type.startsWith('Core')), 'new set has a core block');
-    assert(ours.associatedChampions.includes(99), 'new set is bound to the champion');
-    console.log('✓ item import: replaced our old set, kept user set, bound to champ');
+    assert(!titles.includes('[Zhu] Lux') && !titles.includes('Luden build'), 'our old sets were removed');
+    const ours = put[2].itemSets.filter((s) => s.uid && s.uid.startsWith('zhulol-'));
+    assert(ours.length === itemSets.length, 'one set per build was written');
+    assert(ours.every((s) => s.blocks.some((b) => b.type.startsWith('Core'))), 'each set has a core block');
+    assert(ours.every((s) => s.associatedChampions.includes(99)), 'sets are bound to the champion');
+    console.log(`✓ item import: ${ours.length} build sets (${ours.map((s) => s.title).join(' | ')}), old ones replaced, user set kept`);
   } catch (e) { failures++; console.error('✗ item import:', e.message); }
 
   // --- Summoner-spell import: PATCHes my-selection with two distinct spells. ---

@@ -222,10 +222,8 @@ async function applySummonerSpells(lcu, selection) {
 
 // ---- Item set ----
 
-function block(title, group, limit) {
-  const items = ((group && group.items) || []).slice(0, limit).map((it) => ({ id: String(it.itemId), count: it.count || 1 }));
-  return items.length ? { type: title, items } : null;
-}
+const UID_PREFIX = 'zhulol-';
+const TEAR_ID = 3070;
 
 async function buildItemSet(champion, championId, opponent, position, pathId) {
   const build = await dataClient.getBuildOrder(champion, opponent, position);
@@ -233,64 +231,81 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
 
   const paths = Array.isArray(build.buildPaths) ? build.buildPaths : [];
   const chosen = paths.find((p) => p.id === pathId) || paths[0] || null;
+  const { bootUpgrade, tearFamily } = await ddragon.items();
 
-  // Fallback for data without paths: one item per slot, deduped.
-  const seenCore = new Set();
-  const coreRanked = chosen
-    ? chosen.core
-    : (build.slots || [])
-        .sort((a, b) => a.slot - b.slot)
-        .map((s) => (s.items && s.items[0] ? s.items[0] : null))
-        .filter((it) => it && !seenCore.has(it.itemId) && seenCore.add(it.itemId));
-  const ids = (list) => list.map((it) => ({ id: String(it.itemId), count: 1 }));
+  const dedupe = (list) => {
+    const seen = new Set();
+    return list.filter((it) => it && !seen.has(it.itemId) && seen.add(it.itemId));
+  };
+  const top = (list, n, minPct = 0) => (list || []).filter((it) => (it.pct ?? 100) >= minPct).slice(0, n);
+  const ids = (list) => list.map((it) => ({ id: String(it.itemId), count: it.count || 1 }));
   const pctTag = (p) => `${Math.round(p.pct)}% of games${p.winRate != null ? `, ${Math.round(p.winRate)}% WR` : ''}`;
   const pathName = (p) => `${p.core[0] ? p.core[0].name : p.label} build`;
 
-  let blocks;
-  if (chosen) {
-    // Path items only: Tear etc. appear only when this path actually buys them.
-    const early = (chosen.early || []).filter((e) => e.pct >= 40);
-    const alts = (chosen.tree || []).slice(1);
-    const opening = chosen.startingSet && chosen.startingSet.items.length
-      ? chosen.startingSet
-      : { items: chosen.starting && chosen.starting.length ? chosen.starting : (build.starting || {}).items };
-    blocks = [
-      block('Starting', opening, 4),
-      { type: `Core: ${pathName(chosen)} (${pctTag(chosen)})`, items: ids([...early, ...chosen.core]) },
-      alts.length ? { type: 'Or for item 2', items: ids(alts) } : null,
-      chosen.late && chosen.late.length ? { type: 'Situational', items: ids(chosen.late) } : null,
-      ...paths
-        .filter((p) => p !== chosen)
-        .slice(0, 2)
-        .map((p) => ({ type: `Alt: ${pathName(p)} (${pctTag(p)})`, items: ids(p.core) })),
-      block('Boots', { items: chosen.boots && chosen.boots.length ? chosen.boots : (build.boots || {}).items }, 2),
-      block('Support Item', build.supportItem, 1),
-      block('Trinket', build.trinket, 1),
-    ].filter((b) => b && b.items.length);
-  } else {
-    blocks = [
-      block('Starting', build.starting, 3),
-      block('Early', build.earlyItems, 2),
-      coreRanked.length ? { type: 'Core', items: ids(coreRanked) } : null,
-      block('Boots', build.boots, 2),
-      block('Support Item', build.supportItem, 1),
-      block('Trinket', build.trinket, 1),
-    ].filter(Boolean);
-  }
+  // Fallback for data without paths: one item per slot, deduped.
+  const fallbackCore = dedupe(
+    (build.slots || []).slice().sort((a, b) => a.slot - b.slot).map((s) => (s.items && s.items[0]) || null)
+  );
+  const trinkets = top((build.trinket || {}).items, 2, 20);
+  const supportItem = top((build.supportItem || {}).items, 1);
+  // Every item the site lists for this champion + role, most played first.
+  const siteItems = dedupe((build.slots || []).flatMap((s) => s.items || []).sort((a, b) => b.pct - a.pct));
 
-  const itemSet = {
-    associatedChampions: [Number(championId)],
-    associatedMaps: [11, 12],
-    title: `${PAGE_PREFIX} ${champion}`,
-    type: 'custom',
-    map: 'any',
-    mode: 'any',
-    sortrank: 1,
-    startedFrom: 'blank',
-    preferredItemSlots: [],
-    blocks,
+  const page = (p) => {
+    const core = p ? p.core : fallbackCore;
+    const alts = p ? (p.tree || []).slice(1).filter((t) => !core.some((c) => c.itemId === t.itemId)) : [];
+    // Tear is only worth it when the build finishes a Tear item — then it's a must-buy.
+    const tearBuild = core.some((it) => tearFamily.has(String(it.itemId)));
+    const early = (p ? p.early || [] : (build.earlyItems || {}).items || []).filter((e) =>
+      e.itemId === TEAR_ID ? tearBuild : e.pct >= 15
+    );
+    if (tearBuild && !early.some((e) => e.itemId === TEAR_ID)) {
+      const tear = ((build.earlyItems || {}).items || []).find((e) => e.itemId === TEAR_ID);
+      early.unshift(tear || { itemId: TEAR_ID, name: 'Tear of the Goddess' });
+    }
+    const boots = top(p && p.boots && p.boots.length ? p.boots : (build.boots || {}).items, 1);
+    const bootsUp = boots.map((b) => bootUpgrade[String(b.itemId)]).filter(Boolean);
+    const consider = dedupe([...early, ...supportItem, ...boots, ...bootsUp, ...trinkets]);
+    const opening = p && p.startingSet && p.startingSet.items.length
+      ? p.startingSet.items
+      : p && p.starting && p.starting.length ? p.starting : top((build.starting || {}).items, 3);
+    const shown = new Set([...core, ...alts, ...consider].map((it) => it.itemId));
+    const situational = dedupe([...((p && p.late) || []), ...siteItems]).filter((it) => !shown.has(it.itemId));
+    const blocks = [
+      { type: 'Starting', items: ids(opening.slice(0, 4)) },
+      { type: 'Consideration items (first back) · Boots + Trinket', items: ids(consider) },
+      { type: p ? `Core: ${pathName(p)} (${pctTag(p)})` : 'Core', items: ids(core) },
+      { type: 'Or for item 2', items: ids(alts) },
+      { type: 'Situational', items: ids(situational) },
+    ].filter((b) => b.items.length);
+    return {
+      blocks,
+      itemSet: {
+        uid: `${UID_PREFIX}${championId}-${p ? p.id : 'main'}`,
+        associatedChampions: [Number(championId)],
+        associatedMaps: [11, 12],
+        title: p ? pathName(p) : `${champion} build`,
+        type: 'custom',
+        map: 'any',
+        mode: 'any',
+        startedFrom: 'blank',
+        preferredItemSlots: [],
+        blocks,
+      },
+      opening,
+      consider,
+      core,
+      alts,
+      situational,
+    };
   };
-  const icons = (group, limit) => ((group && group.items) || []).slice(0, limit).map((it) => ({ name: it.name, icon: it.icon || null }));
+
+  // One in-game item set per build, the selected one first (the shop's set picker).
+  const order = chosen ? [chosen, ...paths.filter((p) => p !== chosen)] : [null];
+  const pages = order.map(page);
+  const itemSets = pages.map((pg, i) => ({ ...pg.itemSet, sortrank: i }));
+  const main = pages[0];
+
   const lite = (list) => (list || []).map((it) => ({ name: it.count > 1 ? `${it.name} ×${it.count}` : it.name, icon: it.icon || null }));
   const withPct = (group, limit) => ((group && group.items) || []).slice(0, limit)
     .map((it) => ({ name: it.name, icon: it.icon || null, pct: it.pct, winRate: it.winRate ?? null }));
@@ -302,14 +317,14 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
     { label: 'Boots', items: withPct(build.boots, 3) },
   ].filter((s) => s.items.length);
   return {
-    itemSet,
+    itemSet: itemSets[0],
+    itemSets,
     display: {
-      starting: chosen && chosen.startingSet
-        ? lite(chosen.startingSet.items)
-        : chosen && chosen.starting && chosen.starting.length ? lite(chosen.starting.slice(0, 3)) : icons(build.starting, 3),
-      early: chosen ? lite((chosen.early || []).filter((e) => e.pct >= 40)) : [],
-      core: lite(coreRanked),
-      boots: chosen && chosen.boots && chosen.boots.length ? lite(chosen.boots.slice(0, 1)) : icons(build.boots, 1),
+      starting: lite(main.opening),
+      consider: lite(main.consider),
+      core: lite(main.core),
+      alts: lite(main.alts),
+      situational: lite(main.situational),
       position: build.position || null,
       selectedPathId: chosen ? chosen.id : null,
       paths: paths.map((p) => ({
@@ -320,21 +335,29 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
         lowSample: !!p.lowSample,
         badge: p.badge || null,
         icon: p.core[0] ? p.core[0].icon || null : null,
-        core: lite([...(p.early || []).filter((e) => e.pct >= 40), ...p.core]),
+        core: lite(p.core),
       })),
       slotStats,
     },
   };
 }
 
-async function applyItemSet(lcu, summonerId, itemSet) {
+// sets: one item set or a list (all for the same champion). Replaces only sets
+// we made for that champion; the user's own sets are kept.
+async function applyItemSet(lcu, summonerId, sets) {
+  const list = Array.isArray(sets) ? sets : [sets];
+  const champs = new Set(list.flatMap((s) => s.associatedChampions || []));
+  const titles = new Set(list.map((s) => s.title));
+  const ours = (s) =>
+    (s.associatedChampions || []).some((c) => champs.has(c)) &&
+    ((typeof s.uid === 'string' && s.uid.startsWith(UID_PREFIX)) ||
+      titles.has(s.title) ||
+      (typeof s.title === 'string' && s.title.startsWith(PAGE_PREFIX)));
   const current = (await lcu.get(`/lol-item-sets/v1/item-sets/${summonerId}/sets`)) || {};
   const existing = Array.isArray(current.itemSets) ? current.itemSets : [];
-  // Replace any set we previously made for this champion, keep the user's own.
-  const kept = existing.filter((s) => !(typeof s.title === 'string' && s.title === itemSet.title));
   const body = {
     accountId: current.accountId || summonerId,
-    itemSets: [itemSet, ...kept],
+    itemSets: [...list, ...existing.filter((s) => !ours(s))],
     timestamp: Date.now(),
   };
   return (await lcu.request('PUT', `/lol-item-sets/v1/item-sets/${summonerId}/sets`, body)).body;

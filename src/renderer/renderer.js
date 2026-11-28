@@ -122,10 +122,25 @@ function renderChampion(s) {
   }
   if (rec && rec.itemDisplay) {
     const it = rec.itemDisplay;
-    (it.starting || []).slice(0, 4).forEach((n) => itemEl.appendChild(chip(n)));
-    (it.early || []).forEach((n) => itemEl.appendChild(chip(n)));
-    (it.core || []).forEach((n) => itemEl.appendChild(chip(n, true)));
-    (it.boots || []).forEach((n) => itemEl.appendChild(chip(n)));
+    [
+      ['Starting', it.starting],
+      ['First back · boots + trinket', it.consider],
+      ['Core', it.core, true],
+      ['Or item 2', it.alts],
+      ['Situational', it.situational],
+    ].forEach(([label, list, key]) => {
+      if (!list || !list.length) return;
+      const row = document.createElement('div');
+      row.className = 'slot-row';
+      const l = document.createElement('span');
+      l.className = 'slot-label';
+      l.textContent = label;
+      const items = document.createElement('div');
+      items.className = 'rec';
+      list.forEach((n) => items.appendChild(chip(n, key)));
+      row.append(l, items);
+      itemEl.appendChild(row);
+    });
   }
   renderPaths(rec && rec.itemDisplay);
   renderSlotStats(rec && rec.itemDisplay);

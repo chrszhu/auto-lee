@@ -111,8 +111,8 @@ async function syncQuickplaySlots() {
         next.spell2 = selection.spell2Id;
       }
       if (state.summoner) {
-        const { itemSet } = await importer.buildItemSet(name, s.championId, '', pos, null);
-        await importer.applyItemSet(lcu, state.summoner.summonerId, itemSet);
+        const { itemSets } = await importer.buildItemSet(name, s.championId, '', pos, null);
+        await importer.applyItemSet(lcu, state.summoner.summonerId, itemSets);
       }
       updated.push(next);
       shown.push({ champion: name, position: pos || null, ok: true });
@@ -273,8 +273,8 @@ async function doImport(what) {
       }
     }
     if (what === 'items' || all) {
-      const { itemSet } = await importer.buildItemSet(state.champion.name, state.champion.id, opp, pos, selectedPathId());
-      await importer.applyItemSet(lcu, state.summoner.summonerId, itemSet);
+      const { itemSets } = await importer.buildItemSet(state.champion.name, state.champion.id, opp, pos, selectedPathId());
+      await importer.applyItemSet(lcu, state.summoner.summonerId, itemSets);
       result.items = true;
     }
   } catch (e) {
