@@ -265,16 +265,16 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
     }
     // Tier-2 boots only: the tier-3 upgrade isn't buyable, it completes on its own.
     const boots = top(p && p.boots && p.boots.length ? p.boots : (b.boots || {}).items, 1);
-    const consider = dedupe([
-      ...early,
-      ...top((b.supportItem || {}).items, 1),
-      ...boots,
-      ...top((b.trinket || {}).items, 2, 20),
-    ]);
+    const trinkets = top((b.trinket || {}).items, 2, 20);
+    const consider = dedupe([...early, ...top((b.supportItem || {}).items, 1)]);
     const opening = p && p.startingSet && p.startingSet.items.length
       ? p.startingSet.items
       : p && p.starting && p.starting.length ? p.starting : top((b.starting || {}).items, 3);
-    const shown = new Set([...core, ...consider].map((it) => it.itemId));
+    const startRow = [...opening.slice(0, 4), ...dedupe([...boots, ...trinkets])];
+    // Each core item preceded by its components in the order players usually finish them.
+    const comps = new Map(((p && p.components) || []).map((c) => [c.itemId, c.order]));
+    const coreRow = core.flatMap((c) => [...(comps.get(c.itemId) || []), { ...c, major: true }]);
+    const shown = new Set([...core, ...consider, ...boots, ...trinkets].map((it) => it.itemId));
     // What players on this build actually add, most picked first; older data lacks
     // `situational`, so fall back to the build's item-2 options + late items.
     const own = p ? byPct(p.situational || [...(p.tree || []).slice(1), ...(p.late || [])]) : [];
@@ -288,11 +288,12 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
     const title = p
       ? [pathName(p).replace(/ build$/, ''), role, `${Math.round(p.pct)}% played`, p.winRate != null ? `${Math.round(p.winRate)}% WR` : null]
       : [`${champion}`, role];
+    const sitPcts = situational.map((it) => `${Math.round(it.pct || 0)}%`).join(' / ');
     const blocks = [
-      { type: 'Starting', items: ids(opening.slice(0, 4)) },
+      { type: 'Starting + boots + trinket', items: ids(startRow) },
       { type: 'Consideration items (first back)', items: ids(consider) },
-      { type: 'Core', items: ids(core) },
-      { type: 'Situational', items: ids(situational) },
+      { type: comps.size ? 'Core (components in buy order)' : 'Core', items: ids(coreRow) },
+      { type: `Situational (${sitPcts})`, items: ids(situational) },
     ].filter((x) => x.items.length);
     return {
       itemSet: {
@@ -307,9 +308,9 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
         preferredItemSlots: [],
         blocks,
       },
-      opening,
+      opening: startRow,
       consider,
-      core,
+      core: coreRow,
       situational,
     };
   };
@@ -334,7 +335,11 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
   const itemSets = [build, ...otherBuilds].flatMap(pagesFor).map((pg, i) => ({ ...pg.itemSet, sortrank: i }));
   const main = page(chosen, build);
 
-  const lite = (list) => (list || []).map((it) => ({ name: it.count > 1 ? `${it.name} ×${it.count}` : it.name, icon: it.icon || null }));
+  const lite = (list) => (list || []).map((it) => ({
+    name: it.count > 1 ? `${it.name} ×${it.count}` : it.name,
+    icon: it.icon || null,
+    major: !!it.major,
+  }));
   const withPct = (group, limit) => ((group && group.items) || []).slice(0, limit)
     .map((it) => ({ name: it.name, icon: it.icon || null, pct: it.pct, winRate: it.winRate ?? null }));
   const slotStats = [
@@ -351,7 +356,7 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
       starting: lite(main.opening),
       consider: lite(main.consider),
       core: lite(main.core),
-      situational: lite(main.situational),
+      situational: main.situational.map((it) => ({ name: `${it.name} ${Math.round(it.pct || 0)}%`, icon: it.icon || null })),
       position: build.position || null,
       selectedPathId: chosen ? chosen.id : null,
       paths: paths.map((p) => ({

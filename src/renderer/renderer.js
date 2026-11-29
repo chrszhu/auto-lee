@@ -125,9 +125,9 @@ function renderChampion(s) {
     [
       ['Starting', it.starting],
       ['First back', it.consider],
-      ['Core', it.core, true],
+      ['Core order', it.core],
       ['Situational', it.situational],
-    ].forEach(([label, list, key]) => {
+    ].forEach(([label, list]) => {
       if (!list || !list.length) return;
       const row = document.createElement('div');
       row.className = 'slot-row';
@@ -136,7 +136,7 @@ function renderChampion(s) {
       l.textContent = label;
       const items = document.createElement('div');
       items.className = 'rec';
-      list.forEach((n) => items.appendChild(chip(n, key)));
+      list.forEach((n) => items.appendChild(chip(n, n.major)));
       row.append(l, items);
       itemEl.appendChild(row);
     });

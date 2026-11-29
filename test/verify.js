@@ -120,18 +120,18 @@ async function run() {
     for (const itemSet of [...veigar.itemSets, ...def.itemSets]) {
       const name = itemSet.title;
       assert(!itemSet.blocks.some((b) => b.type.startsWith('Or for')), `${name}: no item-2 row`);
-      const core = itemSet.blocks.find((b) => b.type === 'Core');
+      const core = itemSet.blocks.find((b) => b.type.startsWith('Core'));
       assert(core, `${name} should have a Core block`);
       const consider = itemSet.blocks.find((b) => b.type === 'Consideration items (first back)');
-      assert(consider, `${name} should have a consideration row`);
       const tearBuild = core.items.some((it) => TEAR_ITEMS.has(it.id));
-      assert(tearBuild === consider.items.some((it) => it.id === '3070'), `Tear in ${name} only when the build finishes a Tear item`);
-      assert(consider.items.some((it) => ['3340', '3363', '3364'].includes(it.id)), `${name} consideration row should include a trinket`);
-      assert(!consider.items.some((it) => ['3171', '3175', '3172', '3173', '3174', '3170', '3168'].includes(it.id)), `${name}: no quest boots`);
-      const situational = itemSet.blocks.find((b) => b.type === 'Situational');
+      assert(tearBuild === !!(consider && consider.items.some((it) => it.id === '3070')), `Tear in ${name} only when the build finishes a Tear item`);
+      const start = itemSet.blocks.find((b) => b.type.startsWith('Starting'));
+      assert(start.items.some((it) => ['3340', '3363', '3364'].includes(it.id)), `${name} starting row should include a trinket`);
+      assert(!start.items.some((it) => ['3171', '3175', '3172', '3173', '3174', '3170', '3168'].includes(it.id)), `${name}: no quest boots`);
+      const situational = itemSet.blocks.find((b) => b.type.startsWith('Situational'));
+      assert(!situational || /^Situational \((\d+% \/ )*\d+%\)$/.test(situational.type), `${name} situational title lists pick %: ${situational && situational.type}`);
       const shown = new Set(itemSet.blocks.filter((b) => b !== situational).flatMap((b) => b.items.map((i) => i.id)));
       assert(!situational || situational.items.every((it) => !shown.has(it.id)), `${name} situational should not repeat items`);
-      const start = itemSet.blocks.find((b) => b.type === 'Starting');
       const pot = start && start.items.find((it) => it.id === '2003');
       assert(pot && pot.count >= 1, `${name} starting block should include Health Potion(s)`);
     }
