@@ -103,17 +103,21 @@ async function run() {
   // Build paths: one item set per path; Tear only on paths that finish a Tear item.
   try {
     const TEAR_ITEMS = new Set(['3003', '3004', '3119', '3040', '3042', '3121']);
-    const def = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE');
+    const veigar = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE');
+    assert(veigar.display.paths.length === 1, `Veigar's thin Mid builds should be dropped, got ${veigar.display.paths.length}`);
+    assert(veigar.itemSets.filter((s) => s.title.includes(' · Mid · ')).length === 1, 'no item sets for thin builds');
+    const def = await importer.buildItemSet('Lux', 99, '', 'UTILITY');
     const paths = def.display.paths;
-    assert(paths.length >= 2, `expected multiple Veigar paths, got ${paths.length}`);
-    const mid = def.itemSets.filter((s) => s.title.includes(' · Mid · '));
-    assert(mid.length === paths.length, 'one Mid item set per Mid build');
+    assert(paths.length >= 2, `expected multiple Lux support paths, got ${paths.length}`);
+    assert(paths.every((p) => !p.lowSample), 'only builds with a real sample are offered');
+    const mid = def.itemSets.filter((s) => s.title.includes(' · Support · '));
+    assert(mid.length === paths.length, 'one Support item set per Support build');
     assert(def.itemSets.slice(0, mid.length).every((s) => mid.includes(s)), 'detected role sets come first');
     const pcts = mid.map((s) => Number(/(\d+)% played/.exec(s.title)[1]));
-    assert(pcts.every((v, i) => i === 0 || pcts[i - 1] >= v), `Mid sets sorted by % played: ${pcts}`);
+    assert(pcts.every((v, i) => i === 0 || pcts[i - 1] >= v), `Support sets sorted by % played: ${pcts}`);
     assert(mid.every((s) => /% WR$/.test(s.title)), 'titles carry win rate');
     assert(new Set(def.itemSets.map((s) => s.uid)).size === def.itemSets.length, 'item set uids are unique');
-    for (const itemSet of def.itemSets) {
+    for (const itemSet of [...veigar.itemSets, ...def.itemSets]) {
       const name = itemSet.title;
       assert(!itemSet.blocks.some((b) => b.type.startsWith('Or for')), `${name}: no item-2 row`);
       const core = itemSet.blocks.find((b) => b.type === 'Core');
@@ -133,15 +137,15 @@ async function run() {
     }
     console.log(`\n✓ item sets: ${def.itemSets.map((s) => s.title).join(' | ')}`);
     for (const p of paths) {
-      const { display } = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE', p.id);
+      const { display } = await importer.buildItemSet('Lux', 99, '', 'UTILITY', p.id);
       assert(display.selectedPathId === p.id, `path ${p.id} should be selected`);
-      const { page } = await importer.buildRunePage('Veigar', '', 'MIDDLE', p.id);
-      const raw = (await require('../src/dataClient').getBuildOrder('Veigar', '', 'MIDDLE')).buildPaths.find((x) => x.id === p.id);
+      const { page } = await importer.buildRunePage('Lux', '', 'UTILITY', p.id);
+      const raw = (await require('../src/dataClient').getBuildOrder('Lux', '', 'UTILITY')).buildPaths.find((x) => x.id === p.id);
       if (raw.runes) {
         assert(JSON.stringify(page.selectedPerkIds) === JSON.stringify(raw.runes.perkIds), `${p.name} rune page should follow the path`);
       }
     }
-    console.log(`\n✓ build paths: Veigar MIDDLE -> ${paths.map((p) => p.name).join(' | ')}`);
+    console.log(`\n✓ build paths: Lux UTILITY -> ${paths.map((p) => p.name).join(' | ')}`);
   } catch (e) {
     failures++;
     console.error(`\n✗ build paths: ${e.message}`);

@@ -72,7 +72,7 @@ async function buildRunePage(champion, opponent, position, pathId) {
 
   if (scope === 'overall' || pathId) {
     const build = scope === 'overall' ? r : await dataClient.getBuildOrder(champion, '', position);
-    const paths = build && Array.isArray(build.buildPaths) ? build.buildPaths : [];
+    const paths = build ? solidPaths(build) : [];
     const path = paths.find((p) => p.id === pathId) || paths[0];
     const pr = path && path.runes;
     if (pr && Array.isArray(pr.perkIds) && pr.perkIds.length === 9 && pr.primaryStyle.runeId !== pr.subStyle.runeId) {
@@ -226,11 +226,18 @@ const UID_PREFIX = 'zhulol-';
 const TEAR_ID = 3070;
 const ROLE_LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MIDDLE: 'Mid', BOTTOM: 'Bot', UTILITY: 'Support' };
 
+// Builds with too few games aren't worth offering; keep the most played one regardless.
+function solidPaths(build) {
+  const ps = Array.isArray(build.buildPaths) ? build.buildPaths : [];
+  const keep = ps.filter((p) => !p.lowSample);
+  return keep.length ? keep : ps.slice(0, 1);
+}
+
 async function buildItemSet(champion, championId, opponent, position, pathId) {
   const build = await dataClient.getBuildOrder(champion, opponent, position);
   if (!build || build.available === false) throw new Error(`No build data for ${champion}`);
 
-  const paths = Array.isArray(build.buildPaths) ? build.buildPaths : [];
+  const paths = solidPaths(build);
   const chosen = paths.find((p) => p.id === pathId) || paths[0] || null;
   const { tearFamily } = await ddragon.items();
 
@@ -307,7 +314,7 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
     };
   };
   const pagesFor = (b) => {
-    const ps = Array.isArray(b.buildPaths) ? b.buildPaths : [];
+    const ps = solidPaths(b);
     return ps.length ? byPct(ps).map((p) => page(p, b)) : [page(null, b)];
   };
 
