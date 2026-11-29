@@ -224,6 +224,7 @@ async function applySummonerSpells(lcu, selection) {
 
 const UID_PREFIX = 'zhulol-';
 const TEAR_ID = 3070;
+const ROLE_LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MIDDLE: 'Mid', BOTTOM: 'Bot', UTILITY: 'Support' };
 
 async function buildItemSet(champion, championId, opponent, position, pathId) {
   const build = await dataClient.getBuildOrder(champion, opponent, position);
@@ -231,60 +232,67 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
 
   const paths = Array.isArray(build.buildPaths) ? build.buildPaths : [];
   const chosen = paths.find((p) => p.id === pathId) || paths[0] || null;
-  const { bootUpgrade, tearFamily } = await ddragon.items();
+  const { tearFamily } = await ddragon.items();
 
   const dedupe = (list) => {
     const seen = new Set();
     return list.filter((it) => it && !seen.has(it.itemId) && seen.add(it.itemId));
   };
   const top = (list, n, minPct = 0) => (list || []).filter((it) => (it.pct ?? 100) >= minPct).slice(0, n);
+  const byPct = (list) => list.slice().sort((a, b) => (b.pct || 0) - (a.pct || 0));
   const ids = (list) => list.map((it) => ({ id: String(it.itemId), count: it.count || 1 }));
-  const pctTag = (p) => `${Math.round(p.pct)}% of games${p.winRate != null ? `, ${Math.round(p.winRate)}% WR` : ''}`;
   const pathName = (p) => `${p.core[0] ? p.core[0].name : p.label} build`;
 
-  // Fallback for data without paths: one item per slot, deduped.
-  const fallbackCore = dedupe(
-    (build.slots || []).slice().sort((a, b) => a.slot - b.slot).map((s) => (s.items && s.items[0]) || null)
-  );
-  const trinkets = top((build.trinket || {}).items, 2, 20);
-  const supportItem = top((build.supportItem || {}).items, 1);
-  // Every item the site lists for this champion + role, most played first.
-  const siteItems = dedupe((build.slots || []).flatMap((s) => s.items || []).sort((a, b) => b.pct - a.pct));
-
-  const page = (p) => {
-    const core = p ? p.core : fallbackCore;
-    const alts = p ? (p.tree || []).slice(1).filter((t) => !core.some((c) => c.itemId === t.itemId)) : [];
+  const page = (p, b) => {
+    const core = p
+      ? p.core
+      : dedupe((b.slots || []).slice().sort((x, y) => x.slot - y.slot).map((s) => (s.items && s.items[0]) || null));
     // Tear is only worth it when the build finishes a Tear item — then it's a must-buy.
     const tearBuild = core.some((it) => tearFamily.has(String(it.itemId)));
-    const early = (p ? p.early || [] : (build.earlyItems || {}).items || []).filter((e) =>
+    const early = (p ? p.early || [] : (b.earlyItems || {}).items || []).filter((e) =>
       e.itemId === TEAR_ID ? tearBuild : e.pct >= 15
     );
     if (tearBuild && !early.some((e) => e.itemId === TEAR_ID)) {
-      const tear = ((build.earlyItems || {}).items || []).find((e) => e.itemId === TEAR_ID);
+      const tear = ((b.earlyItems || {}).items || []).find((e) => e.itemId === TEAR_ID);
       early.unshift(tear || { itemId: TEAR_ID, name: 'Tear of the Goddess' });
     }
-    const boots = top(p && p.boots && p.boots.length ? p.boots : (build.boots || {}).items, 1);
-    const bootsUp = boots.map((b) => bootUpgrade[String(b.itemId)]).filter(Boolean);
-    const consider = dedupe([...early, ...supportItem, ...boots, ...bootsUp, ...trinkets]);
+    // Tier-2 boots only: the tier-3 upgrade isn't buyable, it completes on its own.
+    const boots = top(p && p.boots && p.boots.length ? p.boots : (b.boots || {}).items, 1);
+    const consider = dedupe([
+      ...early,
+      ...top((b.supportItem || {}).items, 1),
+      ...boots,
+      ...top((b.trinket || {}).items, 2, 20),
+    ]);
     const opening = p && p.startingSet && p.startingSet.items.length
       ? p.startingSet.items
-      : p && p.starting && p.starting.length ? p.starting : top((build.starting || {}).items, 3);
-    const shown = new Set([...core, ...alts, ...consider].map((it) => it.itemId));
-    const situational = dedupe([...((p && p.late) || []), ...siteItems]).filter((it) => !shown.has(it.itemId));
+      : p && p.starting && p.starting.length ? p.starting : top((b.starting || {}).items, 3);
+    const shown = new Set([...core, ...consider].map((it) => it.itemId));
+    // What players on this build actually add, most picked first; older data lacks
+    // `situational`, so fall back to the build's item-2 options + late items.
+    const own = p ? byPct(p.situational || [...(p.tree || []).slice(1), ...(p.late || [])]) : [];
+    let situational = dedupe(own).filter((it) => !shown.has(it.itemId));
+    if (situational.length < 4) {
+      // Thin sample: top up with the role's most picked items.
+      const roleItems = byPct((b.slots || []).flatMap((s) => s.items || []));
+      situational = dedupe([...situational, ...roleItems]).filter((it) => !shown.has(it.itemId)).slice(0, Math.max(4, situational.length));
+    }
+    const role = ROLE_LABEL[b.position] || null;
+    const title = p
+      ? [pathName(p).replace(/ build$/, ''), role, `${Math.round(p.pct)}% played`, p.winRate != null ? `${Math.round(p.winRate)}% WR` : null]
+      : [`${champion}`, role];
     const blocks = [
       { type: 'Starting', items: ids(opening.slice(0, 4)) },
-      { type: 'Consideration items (first back) · Boots + Trinket', items: ids(consider) },
-      { type: p ? `Core: ${pathName(p)} (${pctTag(p)})` : 'Core', items: ids(core) },
-      { type: 'Or for item 2', items: ids(alts) },
+      { type: 'Consideration items (first back)', items: ids(consider) },
+      { type: 'Core', items: ids(core) },
       { type: 'Situational', items: ids(situational) },
-    ].filter((b) => b.items.length);
+    ].filter((x) => x.items.length);
     return {
-      blocks,
       itemSet: {
-        uid: `${UID_PREFIX}${championId}-${p ? p.id : 'main'}`,
+        uid: `${UID_PREFIX}${championId}-${b.position || 'any'}-${p ? p.id : 'main'}`,
         associatedChampions: [Number(championId)],
         associatedMaps: [11, 12],
-        title: p ? pathName(p) : `${champion} build`,
+        title: title.filter(Boolean).join(' · '),
         type: 'custom',
         map: 'any',
         mode: 'any',
@@ -295,16 +303,29 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
       opening,
       consider,
       core,
-      alts,
       situational,
     };
   };
+  const pagesFor = (b) => {
+    const ps = Array.isArray(b.buildPaths) ? b.buildPaths : [];
+    return ps.length ? byPct(ps).map((p) => page(p, b)) : [page(null, b)];
+  };
 
-  // One in-game item set per build, the selected one first (the shop's set picker).
-  const order = chosen ? [chosen, ...paths.filter((p) => p !== chosen)] : [null];
-  const pages = order.map(page);
-  const itemSets = pages.map((pg, i) => ({ ...pg.itemSet, sortrank: i }));
-  const main = pages[0];
+  // Item sets for the shop's set picker: this role's builds by % played, then
+  // builds for the champion's other common roles (in case the role is off).
+  const roles = (build.availablePositions || []).filter((r) => r.position && r.position !== build.position);
+  const roleTotal = (build.availablePositions || []).reduce((s, r) => s + (r.games || 0), 0);
+  const otherBuilds = [];
+  for (const r of roles.filter((x) => roleTotal && x.games / roleTotal >= 0.1).slice(0, 2)) {
+    try {
+      const ob = await dataClient.getBuildOrder(champion, '', r.position);
+      if (ob && ob.available !== false && ob.position === r.position) otherBuilds.push(ob);
+    } catch {
+      /* skip roles we can't load */
+    }
+  }
+  const itemSets = [build, ...otherBuilds].flatMap(pagesFor).map((pg, i) => ({ ...pg.itemSet, sortrank: i }));
+  const main = page(chosen, build);
 
   const lite = (list) => (list || []).map((it) => ({ name: it.count > 1 ? `${it.name} ×${it.count}` : it.name, icon: it.icon || null }));
   const withPct = (group, limit) => ((group && group.items) || []).slice(0, limit)
@@ -323,7 +344,6 @@ async function buildItemSet(champion, championId, opponent, position, pathId) {
       starting: lite(main.opening),
       consider: lite(main.consider),
       core: lite(main.core),
-      alts: lite(main.alts),
       situational: lite(main.situational),
       position: build.position || null,
       selectedPathId: chosen ? chosen.id : null,

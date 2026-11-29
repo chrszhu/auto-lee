@@ -106,26 +106,35 @@ async function run() {
     const def = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE');
     const paths = def.display.paths;
     assert(paths.length >= 2, `expected multiple Veigar paths, got ${paths.length}`);
-    assert(def.itemSets.length === paths.length, 'one in-game item set per build');
-    assert(def.itemSets.map((s) => s.title).join() === paths.map((p) => p.name).join(), 'item sets are named after the builds');
-    assert(new Set(def.itemSets.map((s) => s.uid)).size === paths.length, 'item set uids are unique');
-    for (const p of paths) {
-      const { itemSet, itemSets, display } = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE', p.id);
-      assert(display.selectedPathId === p.id, `path ${p.id} should be selected`);
-      assert(itemSets[0].title === p.name, `selected build ${p.name} should be the first item set`);
-      const core = itemSet.blocks.find((b) => b.type.startsWith('Core'));
-      assert(core && core.type.includes(p.name), `core block should be ${p.name}`);
-      const consider = itemSet.blocks.find((b) => b.type.startsWith('Consideration'));
-      assert(consider, `${p.name} should have a consideration row`);
+    const mid = def.itemSets.filter((s) => s.title.includes(' · Mid · '));
+    assert(mid.length === paths.length, 'one Mid item set per Mid build');
+    assert(def.itemSets.slice(0, mid.length).every((s) => mid.includes(s)), 'detected role sets come first');
+    const pcts = mid.map((s) => Number(/(\d+)% played/.exec(s.title)[1]));
+    assert(pcts.every((v, i) => i === 0 || pcts[i - 1] >= v), `Mid sets sorted by % played: ${pcts}`);
+    assert(mid.every((s) => /% WR$/.test(s.title)), 'titles carry win rate');
+    assert(new Set(def.itemSets.map((s) => s.uid)).size === def.itemSets.length, 'item set uids are unique');
+    for (const itemSet of def.itemSets) {
+      const name = itemSet.title;
+      assert(!itemSet.blocks.some((b) => b.type.startsWith('Or for')), `${name}: no item-2 row`);
+      const core = itemSet.blocks.find((b) => b.type === 'Core');
+      assert(core, `${name} should have a Core block`);
+      const consider = itemSet.blocks.find((b) => b.type === 'Consideration items (first back)');
+      assert(consider, `${name} should have a consideration row`);
       const tearBuild = core.items.some((it) => TEAR_ITEMS.has(it.id));
-      assert(tearBuild === consider.items.some((it) => it.id === '3070'), `Tear in ${p.name} only when the build finishes a Tear item`);
-      assert(consider.items.some((it) => ['3340', '3363', '3364'].includes(it.id)), `${p.name} consideration row should include a trinket`);
+      assert(tearBuild === consider.items.some((it) => it.id === '3070'), `Tear in ${name} only when the build finishes a Tear item`);
+      assert(consider.items.some((it) => ['3340', '3363', '3364'].includes(it.id)), `${name} consideration row should include a trinket`);
+      assert(!consider.items.some((it) => ['3171', '3175', '3172', '3173', '3174', '3170', '3168'].includes(it.id)), `${name}: no quest boots`);
       const situational = itemSet.blocks.find((b) => b.type === 'Situational');
       const shown = new Set(itemSet.blocks.filter((b) => b !== situational).flatMap((b) => b.items.map((i) => i.id)));
-      assert(!situational || situational.items.every((it) => !shown.has(it.id)), `${p.name} situational should not repeat items`);
+      assert(!situational || situational.items.every((it) => !shown.has(it.id)), `${name} situational should not repeat items`);
       const start = itemSet.blocks.find((b) => b.type === 'Starting');
       const pot = start && start.items.find((it) => it.id === '2003');
-      assert(pot && pot.count >= 1, `${p.name} starting block should include Health Potion(s)`);
+      assert(pot && pot.count >= 1, `${name} starting block should include Health Potion(s)`);
+    }
+    console.log(`\n✓ item sets: ${def.itemSets.map((s) => s.title).join(' | ')}`);
+    for (const p of paths) {
+      const { display } = await importer.buildItemSet('Veigar', 45, '', 'MIDDLE', p.id);
+      assert(display.selectedPathId === p.id, `path ${p.id} should be selected`);
       const { page } = await importer.buildRunePage('Veigar', '', 'MIDDLE', p.id);
       const raw = (await require('../src/dataClient').getBuildOrder('Veigar', '', 'MIDDLE')).buildPaths.find((x) => x.id === p.id);
       if (raw.runes) {

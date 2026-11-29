@@ -98,22 +98,13 @@ async function items() {
   try {
     const { version } = await load();
     const data = (await getJson(`${BASE}/cdn/${version}/data/en_US/item.json`)).data;
-    const onRift = (id) => data[id] && data[id].maps && data[id].maps['11'] && data[id].gold && data[id].gold.purchasable;
-    const bootUpgrade = {};
-    for (const [id, it] of Object.entries(data)) {
-      if (!(it.tags || []).includes('Boots') || !onRift(id)) continue;
-      const up = (it.into || []).filter(onRift);
-      if (up.length === 1) {
-        bootUpgrade[id] = { itemId: Number(up[0]), name: data[up[0]].name, icon: `${BASE}/cdn/${version}/img/item/${up[0]}.png` };
-      }
-    }
     // Everything Tear builds into (Archangel's, Manamune, ... and their transforms).
     const tearFamily = new Set();
     const walk = (id) => (data[id] && data[id].into ? data[id].into : []).forEach((n) => !tearFamily.has(n) && (tearFamily.add(n), walk(n)));
     walk(TEAR);
-    itemCache = { bootUpgrade, tearFamily: tearFamily.size ? tearFamily : new Set(FALLBACK_TEAR_FAMILY) };
+    itemCache = { tearFamily: tearFamily.size ? tearFamily : new Set(FALLBACK_TEAR_FAMILY) };
   } catch {
-    itemCache = { bootUpgrade: {}, tearFamily: new Set(FALLBACK_TEAR_FAMILY) };
+    itemCache = { tearFamily: new Set(FALLBACK_TEAR_FAMILY) };
   }
   return itemCache;
 }

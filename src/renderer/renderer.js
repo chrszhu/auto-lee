@@ -124,9 +124,8 @@ function renderChampion(s) {
     const it = rec.itemDisplay;
     [
       ['Starting', it.starting],
-      ['First back · boots + trinket', it.consider],
+      ['First back', it.consider],
       ['Core', it.core, true],
-      ['Or item 2', it.alts],
       ['Situational', it.situational],
     ].forEach(([label, list, key]) => {
       if (!list || !list.length) return;
